@@ -10,73 +10,47 @@ class GameLogic:
         self.maze = None
 
     def generate_maze(self):
-        # 1. 초기화: 전체를 벽(WALL)으로 채움
-        self.maze = np.ones((self.rows, self.cols), dtype=int)
+        # 1. 초기화: 전체를 벽(1)으로 채움
+        self.maze = [[1 for _ in range(self.cols)] for _ in range(self.rows)]
         
-        # 2. DFS로 기본 미로 생성
-        self._dfs_carve_passages(1, 1)
+        def walk(r, c):
+            self.maze[r][c] = 0  # ROAD
+            dirs = [(0, 1), (0, -1), (1, 0), (-1, 0)]
+            random.shuffle(dirs)
+            for dr, dc in dirs:
+                nr, nc = r + dr * 2, c + dc * 2
+                # 테두리(0, 39)를 건드리지 않도록 1 ~ rows-2 범위 내에서 작동
+                if 1 <= nr < self.rows - 1 and 1 <= nc < self.cols - 1 and self.maze[nr][nc] == 1:
+                    self.maze[r + dr][c + dc] = 0  # 사이 벽 뚫기
+                    walk(nr, nc)
+
+        # 2. DFS 시작 (1, 1에서 시작하여 테두리 보존)
+        walk(1, 1)
+
+        # 3. 추가로 벽 허물기 (300개 랜덤 위치)
+        for _ in range(300):
+            self.maze[random.randint(1, self.rows-2)][random.randint(1, self.cols-2)] = 0
+
+        # 4. 3x3 광장 생성 (10개소)
+        for _ in range(10):
+            rr, rc = random.randint(1, self.rows-4), random.randint(1, self.cols-4)
+            for i in range(3):
+                for j in range(3):
+                    self.maze[rr+i][rc+j] = 0
+
+        # 5. 특정 지점 개방 (플레이어 시작 및 적 스폰 통로)
+        self.maze[1][1] = 0
+        self.maze[1][self.cols-2] = 0
         
-        # 3. 막다른 길 제거 (순환 구조 생성)
-        while True:
-            dead_ends = self._find_dead_ends()
-            if not dead_ends:
-                break
-            self._remove_dead_ends(dead_ends)
+        return np.array(self.maze)
 
-        # 4. 광장 만들기 (5% 확률로 벽 허물기)
-        self._make_open_space(percent=5)
-        
-        return self.maze
-
-    def _dfs_carve_passages(self, y, x):
-        self.maze[y, x] = 0 # ROAD
-        directions = [(0, 2), (0, -2), (2, 0), (-2, 0)]
-        random.shuffle(directions)
-        for dy, dx in directions:
-            ny, nx = y + dy, x + dx
-            if 0 < ny < self.rows - 1 and 0 < nx < self.cols - 1:
-                if self.maze[ny, nx] == 1: # WALL
-                    self.maze[y + dy // 2, x + dx // 2] = 0 # 사이 벽 뚫기
-                    self._dfs_carve_passages(ny, nx)
-
-    def _find_dead_ends(self):
-        dead_ends = []
-        for y in range(1, self.rows - 1):
-            for x in range(1, self.cols - 1):
-                if self.maze[y, x] == 0:
-                    walls = 0
-                    for dy, dx in [(0, 1), (0, -1), (1, 0), (-1, 0)]:
-                        if self.maze[y+dy, x+dx] == 1:
-                            walls += 1
-                    if walls >= 3:
-                        dead_ends.append((y, x))
-        return dead_ends
-
-    def _remove_dead_ends(self, dead_ends):
-        random.shuffle(dead_ends)
-        for y, x in dead_ends:
-            options = []
-            for dy, dx in [(0, 1), (0, -1), (1, 0), (-1, 0)]:
-                ny, nx = y + dy, x + dx
-                if 0 < ny < self.rows - 1 and 0 < nx < self.cols - 1 and self.maze[ny, nx] == 1:
-                    options.append((ny, nx))
-            if options:
-                oy, ox = random.choice(options)
-                self.maze[oy, ox] = 0
-
-    def _make_open_space(self, percent):
-        for y in range(2, self.rows - 2):
-            for x in range(2, self.cols - 2):
-                if self.maze[y, x] == 1:
-                    if random.randint(0, 100) < percent:
-                        self.maze[y, x] = 0
-
-    def get_enemy_next_pos(self, enemy, player_pos, player_dir):
-        # 단순 추적 로직 (A* 연결)
+    def get_enemy_next_pos(self, enemy, player_pos):
+        # A* 알고리즘을 통한 다음 위치 계산
         path = self.get_path_astar(enemy.get_pos(), player_pos)
         return path[1] if path and len(path) > 1 else enemy.get_pos()
 
     def get_path_astar(self, start, goal):
+        # A* 최단 경로 탐색
         start, goal = tuple(start), tuple(goal)
         pq = [(0, 0, start)]
         came_from = {start: None}
@@ -85,12 +59,14 @@ class GameLogic:
             _, _, current = heapq.heappop(pq)
             if current == goal:
                 path = []
-                while current: path.append(current); current = came_from[current]
+                while current:
+                    path.append(current)
+                    current = came_from[current]
                 return path[::-1]
             for dy, dx in [(0, 1), (0, -1), (1, 0), (-1, 0)]:
                 neighbor = (current[0] + dy, current[1] + dx)
                 if 0 <= neighbor[0] < self.rows and 0 <= neighbor[1] < self.cols:
-                    if self.maze[neighbor[0], neighbor[1]] == 0:
+                    if self.maze[neighbor[0]][neighbor[1]] == 0:
                         tg = g_score[current] + 1
                         if neighbor not in g_score or tg < g_score[neighbor]:
                             g_score[neighbor] = tg
@@ -100,4 +76,5 @@ class GameLogic:
         return None
 
     def check_collision(self, pos1, pos2):
+        # 좌표 일치 여부 확인
         return int(pos1[0]) == int(pos2[0]) and int(pos1[1]) == int(pos2[1])
